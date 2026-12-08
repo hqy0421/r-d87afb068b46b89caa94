@@ -56,7 +56,9 @@ class PairView(ttk.Frame):
     def set_picture(self, picture):
         self.picture = picture
         ref = picture.reference
-        self.identity.config(text=f"Programme {ref['program_frame']} · {ref['shot']} · {ref['reel']} film {ref['source_frame']}")
+        source = "Black gap" if ref.get("reel") is None else (
+            f"{ref['reel']} film {ref['source_frame']}")
+        self.identity.config(text=f"Programme {ref['program_frame']} · {ref['shot']} · {source}")
         self.refresh()
 
     def select(self, event):

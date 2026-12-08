@@ -42,6 +42,8 @@ def raster(reel, frame):
 
 
 def render(project, sample):
+    if sample.reel_id is None:
+        return bytes(WIDTH * HEIGHT * 3)
     reel = project.reel(sample.reel_id)
     if not sample.fields:
         return raster(reel, sample.frame)

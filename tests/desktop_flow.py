@@ -73,12 +73,28 @@ class DesktopFlow(unittest.TestCase):
             stride = int(192 * 3)
             offset = len(b"P6\n192 108\n255\n") + 42 * stride + 45 * 3
             self.assertEqual(tuple(image[offset:offset + 3]), shown_color)
-            with patch("framecadence.desktop.filedialog.askopenfilename", return_value=str(project)):
-                invoke("Open project…")
+            bench.go_to.set("19")
+            invoke("Go")
+            bench.gap_length.set("3")
+            invoke("Insert")
+            self.assertEqual(bench.session.project.shot("black-1").length, 3)
+            self.assertEqual(bench.session.cursor, 22)
+            self.assertEqual(int(bench.cuts.item("black-1", "values")[2]), 22)
+            self.assertEqual(int(bench.cuts.item("crossing", "values")[2]), 25)
+            bench.go_to.set("22")
+            invoke("Go")
+            self.assertEqual([bench.fields.item(item, "values") for item in bench.fields.get_children()],
+                             [("Black", "—", "—", "All", "Gap")])
+            self.assertEqual(bench.images["program"].get(0, 0), (0, 0, 0))
+            self.assertEqual(bench.source_identity.get(), "Black gap  ·  no source film")
+            with patch("framecadence.desktop.filedialog.asksaveasfilename", return_value=str(package)):
+                invoke("Export frame…")
+            black_record, black_image = read_reference(package)
+            self.assertEqual(black_record["shot"], "black-1")
+            self.assertIsNone(black_record["reel"])
+            self.assertEqual(black_image[len(b"P6\n192 108\n255\n"):], bytes(192 * 108 * 3))
             with patch("framecadence.desktop.filedialog.askopenfilename", return_value=str(package)):
                 invoke("Inspect reference…")
-            self.assertEqual(bench.session.timeline.cuts, (22, 38, 54))
-            self.assertEqual(bench.go_to.get(), "0")
             self.assertEqual(bench.status.get(), "Reference digest verified.")
             self.assertTrue(any(window.winfo_viewable() for window in root.winfo_children()
                                 if isinstance(window, tk.Toplevel)))

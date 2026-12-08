@@ -54,13 +54,15 @@ class ArchiveWindow:
         self.prior.state(["disabled"] if index == 0 else ["!disabled"])
         self.next.state(["disabled"] if index + 1 == len(self.proof.frames) else ["!disabled"])
         frame = self.proof.frames[index]
-        self.meta.config(text=f"Programme frame {frame.number} · {frame.record['shot']} · {frame.record['reel']}")
+        reel = frame.record['reel'] or "Black gap"
+        self.meta.config(text=f"Programme frame {frame.number} · {frame.record['shot']} · {reel}")
         self.photo = [rgb_photo(self.window, picture) for picture in (frame.original, frame.proof)]
         for picture, icon in zip(self.images, self.photo):
             picture.configure(image=icon)
         def range_text(row):
             return f"luma {row['luma_min']}–{row['luma_max']}, excursions {row['under'] + row['over']}"
         self.counts.config(text=f"Assembled {range_text(frame.before)} · Proof {range_text(frame.after)}")
-        self.footage.config(text=f"Native film frame {frame.record['source_frame']} · "
-                                 f"inspection limits {self.proof.limits.low}–{self.proof.limits.high}")
+        source = frame.record['source_frame']
+        footage = "Black gap · no source film" if source is None else f"Native film frame {source}"
+        self.footage.config(text=f"{footage} · inspection limits {self.proof.limits.low}–{self.proof.limits.high}")
 

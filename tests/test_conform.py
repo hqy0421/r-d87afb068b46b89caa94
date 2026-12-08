@@ -6,9 +6,11 @@ from tempfile import TemporaryDirectory
 import unittest
 from zipfile import ZipFile
 
-from framecadence.exchange import decode_project, encode_project, load_project, read_reference
+from framecadence.exchange import (decode_project, encode_project, export_reference, load_project,
+                                   read_reference)
 from framecadence.mapping import Timeline, field_at
 from framecadence.pixels import HEADER, HEIGHT, WIDTH, raster, render
+from framecadence.project import Shot, fill_gap, insert_black_gap, put_shot
 from framecadence.session import Session
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
@@ -112,7 +114,64 @@ class ConformTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "digest"):
                 read_reference(package)
 
-    def test_invalid_project_open_leaves_session_intact(self):
+    def test_black_gap_leaves_later_samples_untouched_and_fills_in_place(self):
+        before = self.session.timeline
+        self.session.insert_gap("canopy", 6)
+        after = self.session.timeline
+        gap = self.session.project.shot("black-1")
+        self.assertEqual(after.cuts, (20, 26, 44, 60))
+        self.assertTrue(gap.black)
+        self.assertEqual((gap.length, gap.start, gap.speed), (6, 0, 1))
+        self.assertEqual(self.session.cursor, 20)
+        for frame in range(6):
+            sample = after.sample(20 + frame)
+            self.assertEqual((sample.reel_id, sample.cursor, sample.frame, sample.fields),
+                             (None, None, None, ()))
+        for frame in range(20, self.project.length):
+            old, new = before.sample(frame), after.sample(frame + 6)
+            self.assertEqual((new.reel_id, new.cursor, new.frame, new.fields),
+                             (old.reel_id, old.cursor, old.frame, old.fields))
+        black = after.sample(20)
+        self.assertEqual(render(self.project, black), bytes(WIDTH * HEIGHT * 3))
+        with TemporaryDirectory() as tmp:
+            package = Path(tmp) / "black.zip"
+            export_reference(package, self.project, black)
+            record, image = read_reference(package)
+        self.assertEqual((record["reel"], record["source_frame"], record["source_cursor"]),
+                         (None, None, None))
+        self.assertEqual(record["fields"], [])
+        self.assertEqual(image, HEADER + bytes(WIDTH * HEIGHT * 3))
+        right = self.project.shot("crossing")
+        filled = fill_gap(self.session.project, "black-1", "B", right.start, right.speed)
+        measure = Timeline(filled)
+        self.assertEqual(filled.length, self.session.project.length)
+        for frame in range(6):
+            old, new = before.sample(20 + frame), measure.sample(20 + frame)
+            self.assertEqual((new.reel_id, new.cursor, new.frame, new.fields),
+                             (old.reel_id, old.cursor, old.frame, old.fields))
+        for frame in range(26, filled.length):
+            self.assertEqual(measure.sample(frame), after.sample(frame))
+
+    def test_black_gap_accepts_negative_roll_into_the_gap(self):
+        self.session.insert_gap("canopy", 6)
+        self.session.roll("canopy", -2)
+        self.assertEqual(self.session.timeline.cuts, (18, 26, 44, 60))
+        self.assertEqual(self.session.project.shot("black-1").length, 8)
+
+    def test_black_shots_reject_source_fields(self):
+        with self.assertRaises(ValueError):
+            put_shot(self.project, Shot("spliced", None, F(0), 1, F(1)))
+        with self.assertRaises(ValueError):
+            insert_black_gap(self.project, "signal", 0)
+        with self.assertRaises(ValueError):
+            insert_black_gap(self.project, "canopy-tail", 3)
+
+    def _exported(self, sample):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "black.zip"
+            export_reference(path, self.session.project, sample)
+            return path
+
         self.session.seek(38)
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "bad.json"

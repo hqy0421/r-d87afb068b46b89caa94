@@ -2,7 +2,7 @@
 
 from ..media.exchange import export_reference, load_project, save_project
 from ..conform.mapping import Timeline
-from ..conform.project import put_shot, roll_cut, update_reel, validate
+from ..conform.project import fill_gap, insert_black_gap, put_shot, roll_cut, update_reel, validate
 
 
 class Session:
@@ -22,7 +22,10 @@ class Session:
         self.source_frame = self.sample.frame
 
     def step_source(self, delta):
-        reel = self.project.reel(self.sample.reel_id)
+        sample = self.sample
+        if sample.reel_id is None:
+            return
+        reel = self.project.reel(sample.reel_id)
         self.source_frame = min(max(0, self.source_frame + delta), reel.frames - 1)
 
     def seek_cut(self, direction):
@@ -52,6 +55,14 @@ class Session:
         candidate = roll_cut(self.project, left_id, delta)
         start = self.timeline.by_shot[left_id]
         self._commit(candidate, start + candidate.shot(left_id).length)
+
+    def insert_gap(self, left_id, length):
+        candidate = insert_black_gap(self.project, left_id, length)
+        self._commit(candidate, self.timeline.by_shot[left_id] + self.project.shot(left_id).length)
+
+    def fill(self, gap_id, reel_id, start, speed):
+        candidate = fill_gap(self.project, gap_id, reel_id, start, speed)
+        self._commit(candidate, self.timeline.by_shot[gap_id])
 
     def open(self, path):
         candidate = load_project(path)

@@ -111,8 +111,11 @@ def verify_frame(archive, raw, number, project, look, limits):
     record = raw.get("reference")
     if (type(record) is not dict or record.get("project_sha256") != project or
             record.get("program_frame") != number or type(record.get("shot")) is not str or
-            type(record.get("source_frame")) is not int):
+            not (type(record.get("source_frame")) is int or record.get("source_frame") is None) or
+            not (isinstance(record.get("reel"), str) or record.get("reel") is None)):
         raise ValueError("Invalid source reference in colour proof.")
+    if record.get("reel") is None and record.get("source_frame") is not None:
+        raise ValueError("A black reference cannot name a source frame.")
     before = read_ppm(archive, image_name(number, "before"), raw.get("before_sha256"))
     after = read_ppm(archive, image_name(number, "after"), raw.get("after_sha256"))
     if record.get("image_sha256") != raw["before_sha256"]:

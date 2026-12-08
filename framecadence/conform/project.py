@@ -46,10 +46,15 @@ class Reel:
 @dataclass(frozen=True)
 class Shot:
     id: str
-    reel_id: str
+    reel_id: str | None
     start: Fraction
     length: int
     speed: Fraction
+
+    @property
+    def black(self):
+        """A black gap has no source reel, film frame or capture field."""
+        return self.reel_id is None
 
 
 @dataclass(frozen=True)
@@ -77,7 +82,42 @@ class Project:
 
 
 def step(project, shot):
+    if shot.black:
+        return Fraction(1)
     return project.reel(shot.reel_id).unit_rate * shot.speed / project.fps
+
+
+def gap_id(project):
+    keys = {shot.id for shot in project.shots}
+    number = 1
+    while f"black-{number}" in keys:
+        number += 1
+    return f"black-{number}"
+
+
+def insert_black_gap(project, left_id, length):
+    """Leave a black gap between a shot and its follower without moving source samples."""
+    if type(length) is not int or length < 1:
+        raise ValueError("A black gap needs at least one program frame.")
+    for index, left in enumerate(project.shots[:-1]):
+        if left.id == left_id:
+            gap = Shot(gap_id(project), None, Fraction(0), length, Fraction(1))
+            shots = project.shots[:index + 1] + (gap,) + project.shots[index + 1:]
+            return validate(replace(project, shots=shots))
+    raise ValueError("Select a shot with a following cut to leave a black gap after.")
+
+
+def fill_gap(project, gap_id, reel_id, start, speed):
+    """Replace a black gap with footage of the same program length in the same slot."""
+    for index, shot in enumerate(project.shots):
+        if shot.id == gap_id:
+            if not shot.black:
+                raise ValueError("That shot already has a source reel.")
+            project.reel(reel_id)
+            filled = replace(shot, reel_id=reel_id, start=start, speed=speed)
+            shots = project.shots[:index] + (filled,) + project.shots[index + 1:]
+            return validate(replace(project, shots=shots))
+    raise ValueError(f"Unknown shot: {gap_id}")
 
 
 def validate(project):
@@ -104,9 +144,13 @@ def validate(project):
         if len(reel.cadence) > 24 or any(type(n) is not int or n not in (2, 3) for n in reel.cadence):
             raise ValueError(f"{reel.id}: use a cycle of 2 and 3 counts, up to 24 entries.")
     for shot in project.shots:
-        reel = project.reel(shot.reel_id)
         if type(shot.length) is not int or shot.length < 1:
             raise ValueError(f"{shot.id}: keep at least one program frame.")
+        if shot.black:
+            if shot.start != 0 or shot.speed != 1:
+                raise ValueError(f"{shot.id}: a black gap has no source in or speed.")
+            continue
+        reel = project.reel(shot.reel_id)
         if not Fraction(1, 16) <= shot.speed <= 16 or shot.start < 0:
             raise ValueError(f"{shot.id}: invalid source in or speed (1/16× to 16×).")
         last = shot.start + (shot.length - 1) * step(project, shot)
@@ -139,8 +183,11 @@ def roll_cut(project, left_id, delta):
         if left.id == left_id:
             right = project.shots[index + 1]
             revised_left = replace(left, length=left.length + delta)
-            revised_right = replace(right, length=right.length - delta,
-                                    start=right.start + delta * step(project, right))
+            if right.black:
+                revised_right = replace(right, length=right.length - delta)
+            else:
+                revised_right = replace(right, length=right.length - delta,
+                                        start=right.start + delta * step(project, right))
             shots = project.shots[:index] + (revised_left, revised_right) + project.shots[index + 2:]
             return validate(replace(project, shots=shots))
     raise ValueError("Select a shot with a following cut.")

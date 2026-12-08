@@ -64,6 +64,8 @@ def measurements_table(frame):
 
 
 def native_source(record):
+    if record.get("reel") is None:
+        return "Black gap · no source film"
     fields = record.get("fields")
     if not isinstance(fields, list) or not fields:
         return f"Progressive film frame {record['source_frame']}"
@@ -85,7 +87,8 @@ def frame_block(frame, limits, show_mask):
     return (
         f"<section id='frame-{frame.number}'>"
         f"<h2>Programme frame {frame.number}</h2>"
-        f"<p>{legible(ref['shot'])} · reel {legible(ref['reel'])} · {legible(ref.get('program_seconds', ''))} s</p>"
+        f"<p>{legible(ref['shot'])} · reel {legible(ref['reel'] or 'Black gap')} · "
+        f"{legible(ref.get('program_seconds', ''))} s</p>"
         f"<p>{legible(native_source(ref))}</p>"
         f"<div class='pictures'>{pictures}</div>"
         f"{measurements_table(frame)}"
@@ -132,6 +135,7 @@ def state_overview(frames):
         "range excursion",
         "colour excursion",
         "clipped channel",
+        "black gap",
         "within review limits",
     )
     summary = ["<h2>Sampled picture status</h2><dl>"]

@@ -5,7 +5,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from ..media.exchange import read_reference
-from ..media.pixels import ppm, raster, render
+from ..media.pixels import HEIGHT, WIDTH, ppm, raster, render
 from ..conform.project import Shot, rational
 
 INK = "#172129"
@@ -44,6 +44,7 @@ class Workbench:
         self.project_label = tk.StringVar()
         self.go_to = tk.StringVar()
         self.roll_delta = tk.StringVar(value="1")
+        self.gap_length = tk.StringVar(value="1")
 
         self._build_header()
         self._build_review()
@@ -155,6 +156,15 @@ class Workbench:
         roll_entry.bind("<Return>", self.apply_roll)
         self.roll_button = ttk.Button(roll, text="Roll", command=self.apply_roll)
         self.roll_button.pack(side="left")
+        gap = ttk.Frame(cut_list)
+        gap.pack(fill="x", pady=(4, 0))
+        ttk.Label(gap, text="Black gap after shot").pack(side="left")
+        gap_entry = ttk.Entry(gap, width=5, textvariable=self.gap_length)
+        gap_entry.pack(side="left", padx=4)
+        gap_entry.bind("<Return>", self.apply_gap)
+        ttk.Label(gap, text="frames").pack(side="left")
+        self.gap_button = ttk.Button(gap, text="Insert", command=self.apply_gap)
+        self.gap_button.pack(side="left", padx=4)
 
         notebooks = ttk.Notebook(workspace)
         notebooks.pack(side="left", fill="both", expand=True, padx=4)
@@ -200,6 +210,10 @@ class Workbench:
 
     def _show_source(self):
         sample = self.session.sample
+        if sample.reel_id is None:
+            self._set_image("source", self.source_image, bytes(WIDTH * HEIGHT * 3))
+            self.source_identity.set(f"Black gap  ·  no source film")
+            return
         reel = self.session.project.reel(sample.reel_id)
         self._set_image("source", self.source_image, raster(reel, self.session.source_frame))
         self.source_identity.set(f"{reel.id}  ·  Film {self.session.source_frame}  ·  {reel.fps} fps")
@@ -216,25 +230,35 @@ class Workbench:
         if children:
             self.fields.delete(*children)
         if not sample.fields:
-            self.fields.insert("", "end", values=("Frame", int(sample.cursor), sample.frame, "All", "—"))
+            if sample.reel_id is None:
+                self.fields.insert("", "end", values=("Black", "—", "—", "All", "Gap"))
+            else:
+                self.fields.insert("", "end", values=("Frame", int(sample.cursor), sample.frame, "All", "—"))
         for field in sample.fields:
             rows = "Even" if field.parity == "top" else "Odd"
             take = "Tail fill" if field.synthetic else field.occurrence
             self.fields.insert("", "end", values=(field.parity, field.unit, field.frame, rows, take))
-        self.source_clock.configure(text=f"Source cursor {sample.cursor} native ticks")
+        if sample.reel_id is None:
+            self.source_clock.configure(text="Black gap · no source native ticks")
+        else:
+            self.source_clock.configure(text=f"Source cursor {sample.cursor} native ticks")
         self.program_clock.configure(text=f"Program {sample.seconds} s  ·  Shot offset {sample.local}")
         self._fill_cuts()
         self.draw_strip()
         if sync_editors or self.selected_shot != sample.shot_id:
             self.load_shot_form(sample.shot_id)
-            self.load_reel_form(sample.reel_id)
+            if sample.reel_id is not None:
+                self.load_reel_form(sample.reel_id)
+        self.gap_button.state(["disabled" if sample.shot_id == self.session.project.shots[-1].id
+                               else "!disabled"])
 
     def _fill_cuts(self):
         timeline = self.session.timeline
         selected = self.session.sample.shot_id
         for index, shot in enumerate(self.session.project.shots):
-            values = (shot.id, shot.reel_id, timeline.boundaries[index],
-                      timeline.boundaries[index + 1], str(shot.speed))
+            reel = shot.reel_id or "Black"
+            values = (shot.id, reel, timeline.boundaries[index],
+                      timeline.boundaries[index + 1], "—" if shot.black else str(shot.speed))
             if self.cuts.exists(shot.id):
                 self.cuts.item(shot.id, values=values)
             else:
@@ -249,6 +273,7 @@ class Workbench:
         self.cuts.see(selected)
         last = self.session.project.shots[-1].id
         self.roll_button.state(["disabled" if selected == last else "!disabled"])
+        self.gap_button.state(["disabled" if selected == last else "!disabled"])
 
     def draw_strip(self):
         self.strip.delete("all")
@@ -264,9 +289,13 @@ class Workbench:
             foreground = INK if selected or frame in timeline.cuts else WHITE
             self.strip.create_rectangle(x, 7, x + 76, 96, fill=fill, outline="")
             self.strip.create_text(x + 38, 22, text=f"#{frame}", fill=foreground)
-            self.strip.create_text(x + 38, 48, text=f"{sample.reel_id} / {sample.frame}"[:13], fill=foreground)
-            detail = "/".join(str(item.frame) for item in sample.fields)
-            self.strip.create_text(x + 38, 71, text=(detail or "Frame")[:13], fill=foreground)
+            if sample.reel_id is None:
+                self.strip.create_text(x + 38, 48, text="Black gap", fill=foreground)
+                self.strip.create_text(x + 38, 71, text="no source", fill=foreground)
+            else:
+                self.strip.create_text(x + 38, 48, text=f"{sample.reel_id} / {sample.frame}"[:13], fill=foreground)
+                detail = "/".join(str(item.frame) for item in sample.fields)
+                self.strip.create_text(x + 38, 71, text=(detail or "Frame")[:13], fill=foreground)
             if frame in timeline.cuts:
                 self.strip.create_text(x + 38, 86, text="CUT", fill=foreground, font=("TkDefaultFont", 8))
             self.strip_cells.append((x, x + 76, frame))
@@ -303,7 +332,8 @@ class Workbench:
     def new_shot(self):
         self.selected_shot = None
         self.shot_id_entry.configure(state="normal")
-        defaults = ("", self.session.sample.reel_id, "0", "1", "1")
+        default_reel = self.session.sample.reel_id or self.session.project.reels[0].id
+        defaults = ("", default_reel, "0", "1", "1")
         for var, value in zip(self.shot_form.values(), defaults):
             var.set(value)
         self.shot_id_entry.focus_set()
@@ -312,7 +342,12 @@ class Workbench:
         shot = self.session.project.shot(shot_id)
         self.selected_shot = shot_id
         self.shot_reel_chooser["values"] = tuple(reel.id for reel in self.session.project.reels)
-        values = (shot.id, shot.reel_id, str(shot.start), str(shot.length), str(shot.speed))
+        if shot.black:
+            self.shot_reel_chooser.set("")
+            start = speed = ""
+        else:
+            start, speed = str(shot.start), str(shot.speed)
+        values = (shot.id, shot.reel_id or "", start, str(shot.length), speed)
         for var, value in zip(self.shot_form.values(), values):
             var.set(value)
         self.shot_id_entry.configure(state="readonly")
@@ -337,11 +372,19 @@ class Workbench:
     def apply_shot(self):
         def update():
             values = {key: value.get().strip() for key, value in self.shot_form.items()}
-            if self.selected_shot is None and values["id"] in self.session.timeline.by_shot:
-                raise ValueError("That shot ID is already used.")
-            shot = Shot(values["id"], values["reel"], rational(values["start"]),
-                        int(values["length"]), rational(values["speed"]))
-            self.session.write_shot(shot)
+            current = self.session.project.shot(values["id"]) if (
+                self.selected_shot is not None and values["id"] == self.selected_shot) else None
+            if current is not None and current.black:
+                if int(values["length"]) != current.length:
+                    raise ValueError("Keep the gap's program length to replace it in place.")
+                self.session.fill(current.id, values["reel"], rational(values["start"]),
+                                  rational(values["speed"]))
+            else:
+                if self.selected_shot is None and values["id"] in self.session.timeline.by_shot:
+                    raise ValueError("That shot ID is already used.")
+                shot = Shot(values["id"], values["reel"], rational(values["start"]),
+                            int(values["length"]), rational(values["speed"]))
+                self.session.write_shot(shot)
             self.refresh(sync_editors=True)
         self._perform(update, "Shot applied.")
 
@@ -358,6 +401,12 @@ class Workbench:
             self.session.roll(self.session.sample.shot_id, int(self.roll_delta.get()))
             self.refresh(sync_editors=True)
         self._perform(update, "Cut rolled. The later right-shot samples stay aligned.")
+
+    def apply_gap(self, event=None):
+        def update():
+            self.session.insert_gap(self.session.sample.shot_id, int(self.gap_length.get()))
+            self.refresh(sync_editors=True)
+        self._perform(update, "Black gap inserted. The following source samples stay aligned.")
 
     def _allow_discard(self):
         return not self.session.dirty or messagebox.askyesno(
@@ -410,7 +459,9 @@ class Workbench:
         label.image = tk.PhotoImage(data=image, format="PPM", master=view)
         label.configure(image=label.image)
         label.pack()
-        heading = f'{record["shot"]}  ·  Program {record["program_frame"]}  ·  Reel {record["reel"]} / Film {record["source_frame"]}'
+        heading = (f'{record["shot"]}  ·  Program {record["program_frame"]}  ·  '
+                   + ("Black gap" if record.get("reel") is None
+                      else f'Reel {record["reel"]} / Film {record["source_frame"]}'))
         ttk.Label(view, text=heading, padding=8).pack()
         ttk.Label(view, text="SHA-256  " + record["image_sha256"], padding=8).pack()
         return view

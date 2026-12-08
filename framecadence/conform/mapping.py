@@ -23,10 +23,14 @@ class Sample:
     seconds: Fraction
     shot_id: str
     local: int
-    reel_id: str
-    cursor: Fraction
-    frame: int
+    reel_id: str | None
+    cursor: Fraction | None
+    frame: int | None
     fields: tuple[Field, ...]
+
+    @property
+    def black(self):
+        return self.reel_id is None
 
 
 def field_at(reel, unit):
@@ -55,8 +59,11 @@ class Timeline:
             raise ValueError("Program frame outside the cut list.")
         index = bisect_right(self.boundaries, number) - 1
         shot = self.project.shots[index]
-        reel = self.project.reel(shot.reel_id)
         local = number - self.boundaries[index]
+        if shot.black:
+            return Sample(number, number / self.project.fps, shot.id, local,
+                          None, None, None, ())
+        reel = self.project.reel(shot.reel_id)
         cursor = shot.start + local * step(self.project, shot)
         unit = int(cursor)
         if reel.cadence:

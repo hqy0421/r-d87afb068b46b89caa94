@@ -80,7 +80,7 @@ def make_reference(project, sample):
         "shot": sample.shot_id,
         "shot_frame": sample.local,
         "reel": sample.reel_id,
-        "source_cursor": str(sample.cursor),
+        "source_cursor": None if sample.cursor is None else str(sample.cursor),
         "source_frame": sample.frame,
         "fields": [asdict(field) for field in sample.fields],
         "image_sha256": sha256(image).hexdigest(),
@@ -111,9 +111,16 @@ def read_reference(path):
         if (not isinstance(record, dict) or record.get("schema") != REFERENCE_SCHEMA or
                 not image.startswith(HEADER) or record.get("image_sha256") != sha256(image).hexdigest()):
             raise ValueError("Reference image, record or digest is invalid.")
-        if (type(record.get("program_frame")) is not int or type(record.get("source_frame")) is not int or
-                not isinstance(record.get("reel"), str) or not isinstance(record.get("shot"), str)):
+        if (type(record.get("program_frame")) is not int or
+                not (type(record.get("source_frame")) is int or record.get("source_frame") is None) or
+                not (isinstance(record.get("reel"), str) or record.get("reel") is None) or
+                not isinstance(record.get("shot"), str)):
             raise ValueError("Reference record is missing its frame identity.")
+        if record.get("reel") is None:
+            if record.get("source_frame") is not None or record.get("source_cursor") is not None:
+                raise ValueError("A black reference cannot name a source frame.")
+            if image[len(HEADER):] != bytes(RASTER_WIDTH * RASTER_HEIGHT * 3):
+                raise ValueError("A black reference must carry a black raster.")
         return record, image
     except (BadZipFile, RuntimeError, NotImplementedError, UnicodeError) as error:
         raise ValueError("Unreadable FrameCadence reference.") from error

@@ -37,6 +37,8 @@ class Span:
 
 
 def frame_state(measured):
+    if measured.get("reel") is None:
+        return "black gap"
     counts = measured["after"]
     if counts["over"] or counts["under"]:
         return "range excursion"
